@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Граф Notion</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
   /* Стиль: звёздная карта — чистый чёрный, тонкие линии, моноширинные подписи, один магентовый акцент */
   :root {
@@ -24,7 +27,7 @@
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
-    font: 11px/1.45 "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace; letter-spacing: .02em; }
+    font: 11px/1.45 "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; letter-spacing: .02em; }
   #stars, #graph { position: fixed; inset: 0; }
   #stars { pointer-events: none; }
 
@@ -118,7 +121,9 @@
   const $ = (id) => document.getElementById(id);
   const params = new URLSearchParams(location.search);
   const REFRESH_MS = 5 * 60 * 1000;
-  const FONT = '"JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace';
+  const FONT = '"IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace';
+  // Название без иконок и эмодзи
+  const nameOf = (n) => (n.title || '').replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '').replace(/\s+/g, ' ').trim() || 'Без названия';
   // Цвета как на картах-инфографиках: песочный, кармин, стальной синий, шалфей, лаванда,
   // янтарь, пыльная роза, бирюза, серый, олива
   const PALETTES = {
@@ -199,7 +204,7 @@
   const isNear = (a, n) => a === n || (neighbors.get(a.id)?.has(n.id) ?? false);
   const labelOf = (n) => {
     if (n._label) return n._label;
-    const t = (n.icon ? n.icon + ' ' : '') + n.title;
+    const t = nameOf(n);
     return (n._label = t.length > 42 ? t.slice(0, 40) + '…' : t);
   };
 
@@ -365,7 +370,7 @@
       hoverNode = n || null;
       el.style.cursor = n ? 'pointer' : '';
       const tip = $('tip');
-      if (n) { tip.textContent = (n.icon ? n.icon + ' ' : '') + n.title; tip.style.display = 'block'; }
+      if (n) { tip.textContent = nameOf(n); tip.style.display = 'block'; }
       else tip.style.display = 'none';
     })
     .onNodeClick((n) => openPage(n.url))
@@ -478,7 +483,7 @@
       item.dataset.root = r;
       item.innerHTML = '<i></i><span></span><em></em>';
       item.querySelector('i').style.background = color.get(r);
-      item.querySelector('span').textContent = (n.icon ? n.icon + ' ' : '') + (n.title.trim() || 'Без названия');
+      item.querySelector('span').textContent = nameOf(n);
       item.querySelector('em').textContent = size.get(r);
       item.onclick = () => selectGroup(focusGroup === r ? null : r);
       box.appendChild(item);
@@ -621,7 +626,7 @@
     focusNode = n;
     userMoved = true;
     results.innerHTML = '';
-    search.value = n.title;
+    search.value = nameOf(n);
     Graph.centerAt(n.x, n.y, 700);
     Graph.zoom(3.2, 700);
   }
@@ -634,7 +639,7 @@
       .sort((a, b) => b.deg - a.deg).slice(0, 8);
     found.forEach((n, i) => {
       const li = document.createElement('li');
-      li.textContent = (n.icon ? n.icon + ' ' : '') + n.title;
+      li.textContent = nameOf(n);
       if (i === 0) li.className = 'sel';
       li.onclick = () => focusOn(n);
       results.appendChild(li);
