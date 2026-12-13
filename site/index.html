@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Граф Notion</title>
+<style>
+  :root {
+    --bg: #1e1e1e; --node: #9b9b9b; --text: #dcddde; --muted: #8b8b8b;
+    --accent: #a68af9; --panel: rgba(36,36,36,.9); --border: rgba(255,255,255,.08);
+    --input: rgba(255,255,255,.06);
+    --link: rgba(255,255,255,.13); --link-dim: rgba(255,255,255,.04); --link-hi: rgba(166,138,249,.7);
+  }
+  :root[data-theme=light] {
+    --bg: #ffffff; --node: #8f8f8f; --text: #37352f; --muted: #8f8f8f;
+    --accent: #7b5cf0; --panel: rgba(251,251,250,.94); --border: rgba(55,53,47,.09);
+    --input: rgba(55,53,47,.05);
+    --link: rgba(55,53,47,.14); --link-dim: rgba(55,53,47,.04); --link-hi: rgba(123,92,240,.65);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif; }
+  #graph { position: fixed; inset: 0; }
+
+  .panel { position: fixed; top: 12px; left: 12px; width: 236px; padding: 8px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); z-index: 2; }
+  .row { display: flex; gap: 6px; align-items: center; }
+  .search { flex: 1; height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px;
+    background: var(--input); color: var(--text); font: inherit; outline: none; }
+  .search:focus { border-color: var(--accent); }
+  .icon-btn { width: 30px; height: 30px; border: 1px solid var(--border); border-radius: 7px; background: var(--input);
+    color: var(--muted); cursor: pointer; display: grid; place-items: center; font-size: 14px; }
+  .icon-btn:hover { color: var(--text); }
+  .results { margin: 6px 0 0; padding: 0; list-style: none; max-height: 180px; overflow: auto; }
+  .results:empty { display: none; }
+  .results li { padding: 5px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .results li:hover, .results li.sel { background: var(--input); }
+  .body { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 6px; }
+  .panel.collapsed .body { display: none; }
+  .opt { display: flex; align-items: center; justify-content: space-between; padding: 5px 2px; cursor: pointer; user-select: none; }
+  .opt input { display: none; }
+  .sw { width: 28px; height: 16px; border-radius: 9px; background: var(--border); position: relative; transition: .15s; flex: none; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); transition: .15s; }
+  .opt input:checked + .sw { background: var(--accent); }
+  .opt input:checked + .sw::after { left: 14px; background: #fff; }
+  .legend { display: flex; gap: 10px; color: var(--muted); font-size: 11px; padding: 6px 2px 2px; flex-wrap: wrap; }
+  .legend span::before { content: ""; display: inline-block; width: 14px; margin-right: 4px; vertical-align: middle; border-top: 1.5px solid var(--muted); }
+  .legend .l-parent::before { border-top-style: dashed; }
+  .legend .l-relation::before { border-top-style: dotted; border-top-width: 2px; }
+
+  .status { position: fixed; left: 14px; bottom: 10px; color: var(--muted); font-size: 11px; z-index: 2; pointer-events: none; }
+  .tip { position: fixed; z-index: 3; pointer-events: none; padding: 4px 8px; border-radius: 6px; font-size: 12px;
+    background: var(--panel); border: 1px solid var(--border); display: none; max-width: 280px; }
+  .empty { position: fixed; inset: 0; display: grid; place-items: center; color: var(--muted); text-align: center; padding: 24px; }
+</style>
+</head>
+<body>
+<div id="graph"></div>
+
+<div class="panel" id="panel">
+  <div class="row">
+    <input class="search" id="search" placeholder="Найти страницу…" autocomplete="off">
+    <button class="icon-btn" id="fit" title="Показать всё">⤢</button>
+    <button class="icon-btn" id="toggle" title="Настройки">☰</button>
+  </div>
+  <ul class="results" id="results"></ul>
+  <div class="body">
+    <label class="opt">Ссылки и упоминания <input type="checkbox" data-opt="link" checked><span class="sw"></span></label>
+    <label class="opt">Связи баз (relation) <input type="checkbox" data-opt="relation" checked><span class="sw"></span></label>
+    <label class="opt">Вложенность <input type="checkbox" data-opt="parent" checked><span class="sw"></span></label>
+    <label class="opt">Страницы без связей <input type="checkbox" data-opt="orphans" checked><span class="sw"></span></label>
+    <label class="opt">Цвета по разделам <input type="checkbox" data-opt="groups" checked><span class="sw"></span></label>
+    <div class="legend"><span>ссылка</span><span class="l-relation">relation</span><span class="l-parent">вложенность</span></div>
+  </div>
+</div>
+
+<div class="status" id="status">Загрузка…</div>
+<div class="tip" id="tip"></div>
+
+<script src="https://unpkg.com/force-graph@1/dist/force-graph.min.js"></script>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  const REFRESH_MS = 5 * 60 * 1000;
+  const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif';
+  const PALETTE = ['#e0787f', '#e3a556', '#d2c05e', '#84c072', '#4fb4be', '#6f9ff5', '#a68af9', '#d886c8', '#c39c72', '#8db3a5'];
+
+  // ---------- Тема: ?theme=dark|light, иначе как в системе ----------
+  const mq = matchMedia('(prefers-color-scheme: dark)');
+  let C = {};
+  function applyTheme() {
+    document.documentElement.dataset.theme = params.get('theme') || (mq.matches ? 'dark' : 'light');
+    const cs = getComputedStyle(document.documentElement);
+    for (const k of ['bg', 'node', 'text', 'accent', 'link', 'link-dim', 'link-hi']) C[k] = cs.getPropertyValue('--' + k).trim();
+  }
+  applyTheme();
+  mq.addEventListener('change', applyTheme);
+
+  // ---------- Состояние ----------
+  const opts = { link: true, relation: true, parent: true, orphans: true, groups: true };
+  const nodeById = new Map();
+  let raw = { links: [] };
+  let neighbors = new Map();
+  let hoverNode = null, focusNode = null, firstFit = true;
+
+  const radius = (n) => 2.2 + Math.sqrt(n.deg || 0) * 1.25;
+  const active = () => hoverNode || focusNode;
+  const idOf = (x) => (typeof x === 'object' ? x.id : x);
+  const isNear = (a, n) => a === n || (neighbors.get(a.id) || new Set()).has(n.id);
+  const labelOf = (n) => {
+    const t = (n.icon ? n.icon + ' ' : '') + n.title;
+    return t.length > 42 ? t.slice(0, 40) + '…' : t;
+  };
+
+  // ---------- Граф ----------
+  const el = $('graph');
+  const Graph = ForceGraph()(el)
+    .backgroundColor('rgba(0,0,0,0)')
+    .warmupTicks(120)
+    .autoPauseRedraw(false)
+    .nodeId('id')
+    .nodeLabel(() => '')
+    .d3VelocityDecay(0.3)
+    .cooldownTime(6000)
+    .nodeCanvasObject((n, ctx, scale) => {
+      const a = active();
+      const hi = !a || isNear(a, n);
+      const r = radius(n);
+      ctx.globalAlpha = hi ? 1 : 0.14;
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, r, 0, 2 * Math.PI);
+      ctx.fillStyle = a === n ? C.accent : (opts.groups && n.color) || C.node;
+      ctx.fill();
+
+      let alpha = 0;
+      if (a && isNear(a, n)) alpha = 1;
+      else if (scale > 1.2) alpha = Math.min(1, (scale - 1.2) / 0.8) * (hi ? 1 : 0.14);
+      if (alpha > 0) {
+        ctx.globalAlpha = alpha;
+        ctx.font = `${(a === n ? 13 : 11.5) / scale}px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = C.text;
+        ctx.fillText(labelOf(n), n.x, n.y + r + 3 / scale);
+      }
+      ctx.globalAlpha = 1;
+    })
+    .nodePointerAreaPaint((n, color, ctx) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, radius(n) + 3, 0, 2 * Math.PI);
+      ctx.fill();
+    })
+    .linkColor((l) => {
+      const a = active();
+      if (!a) return C.link;
+      return idOf(l.source) === a.id || idOf(l.target) === a.id ? C['link-hi'] : C['link-dim'];
+    })
+    .linkWidth((l) => {
+      const a = active();
+      return a && (idOf(l.source) === a.id || idOf(l.target) === a.id) ? 1.4 : 0.7;
+    })
+    .linkLineDash((l) => (l.type === 'parent' ? [3, 2] : l.type === 'relation' ? [1, 1.5] : null))
+    .onNodeHover((n) => {
+      hoverNode = n || null;
+      el.style.cursor = n ? 'pointer' : '';
+      const tip = $('tip');
+      if (n) { tip.textContent = (n.icon ? n.icon + ' ' : '') + n.title; tip.style.display = 'block'; }
+      else tip.style.display = 'none';
+    })
+    .onNodeClick((n) => window.open(n.url, '_blank', 'noopener'))
+    .onBackgroundClick(() => { focusNode = null; })
+    .onEngineStop(() => { if (firstFit) { firstFit = false; Graph.zoomToFit(500, 50); } });
+
+  Graph.d3Force('charge').strength(-70).distanceMax(400);
+  Graph.d3Force('link').distance(34);
+  // Лёгкое притяжение к центру, как в Obsidian: страницы без связей не улетают далеко
+  let simNodes = [];
+  const gravity = (alpha) => { for (const n of simNodes) { n.vx -= n.x * 0.012 * alpha; n.vy -= n.y * 0.012 * alpha; } };
+  gravity.initialize = (ns) => { simNodes = ns; };
+  Graph.d3Force('gravity', gravity);
+
+  el.addEventListener('mousemove', (e) => {
+    const tip = $('tip');
+    tip.style.left = e.clientX + 14 + 'px';
+    tip.style.top = e.clientY + 14 + 'px';
+  });
+  const resize = () => Graph.width(innerWidth).height(innerHeight);
+  addEventListener('resize', resize);
+  resize();
+
+  // ---------- Данные ----------
+  function render() {
+    const links = raw.links.filter((l) => opts[l.type]).map((l) => ({ source: l.source, target: l.target, type: l.type }));
+    const deg = new Map();
+    neighbors = new Map();
+    for (const l of links) {
+      deg.set(l.source, (deg.get(l.source) || 0) + 1);
+      deg.set(l.target, (deg.get(l.target) || 0) + 1);
+      if (!neighbors.has(l.source)) neighbors.set(l.source, new Set());
+      if (!neighbors.has(l.target)) neighbors.set(l.target, new Set());
+      neighbors.get(l.source).add(l.target);
+      neighbors.get(l.target).add(l.source);
+    }
+    let nodes = [...nodeById.values()];
+    for (const n of nodes) n.deg = deg.get(n.id) || 0;
+    if (!opts.orphans) nodes = nodes.filter((n) => n.deg > 0);
+    Graph.graphData({ nodes, links });
+  }
+
+  function colorGroups() {
+    const size = new Map();
+    for (const n of nodeById.values()) size.set(n.root, (size.get(n.root) || 0) + 1);
+    const roots = [...size.entries()].filter(([, s]) => s > 2).sort((a, b) => b[1] - a[1]).map(([r]) => r);
+    const color = new Map(roots.map((r, i) => [r, PALETTE[i % PALETTE.length]]));
+    for (const n of nodeById.values()) n.color = color.get(n.root) || null;
+  }
+
+  async function load() {
+    try {
+      const res = await fetch('graph.json?t=' + Date.now(), { cache: 'no-store' });
+      if (!res.ok) throw new Error(res.status);
+      const g = await res.json();
+      if (g.generatedAt === raw.generatedAt) return;
+      const fresh = new Map();
+      for (const n of g.nodes) {
+        const old = nodeById.get(n.id);
+        fresh.set(n.id, old ? Object.assign(old, n) : { ...n });
+      }
+      nodeById.clear();
+      fresh.forEach((v, k) => nodeById.set(k, v));
+      raw = g;
+      colorGroups();
+      render();
+      if (firstFit) setTimeout(() => Graph.zoomToFit(0, 50), 50);
+      const t = new Date(g.generatedAt);
+      $('status').textContent = `${g.nodes.length} стр. · ${g.links.length} связей · обновлено ${t.toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+      if (!g.nodes.length) $('status').textContent = 'Пока пусто: подключите интеграцию к страницам в Notion.';
+    } catch (e) {
+      if (!raw.generatedAt) $('status').textContent = 'Не удалось загрузить граф (graph.json ещё не собран?)';
+    }
+  }
+  load();
+  setInterval(load, REFRESH_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+
+  // ---------- Панель ----------
+  const panel = $('panel');
+  if (innerWidth < 560 || params.get('panel') === 'collapsed') panel.classList.add('collapsed');
+  $('toggle').onclick = () => panel.classList.toggle('collapsed');
+  $('fit').onclick = () => { focusNode = null; Graph.zoomToFit(500, 50); };
+  panel.querySelectorAll('input[data-opt]').forEach((inp) => {
+    inp.onchange = () => { opts[inp.dataset.opt] = inp.checked; if (inp.dataset.opt !== 'groups') render(); };
+  });
+
+  // ---------- Поиск ----------
+  const search = $('search'), results = $('results');
+  let found = [];
+  function focusOn(n) {
+    focusNode = n;
+    results.innerHTML = '';
+    search.value = n.title;
+    Graph.centerAt(n.x, n.y, 700);
+    Graph.zoom(3.2, 700);
+  }
+  search.addEventListener('input', () => {
+    const q = search.value.trim().toLowerCase();
+    results.innerHTML = '';
+    if (!q) { found = []; focusNode = null; return; }
+    const shown = new Set(Graph.graphData().nodes.map((n) => n.id));
+    found = [...nodeById.values()].filter((n) => shown.has(n.id) && n.title.toLowerCase().includes(q))
+      .sort((a, b) => b.deg - a.deg).slice(0, 8);
+    found.forEach((n, i) => {
+      const li = document.createElement('li');
+      li.textContent = (n.icon ? n.icon + ' ' : '') + n.title;
+      if (i === 0) li.className = 'sel';
+      li.onclick = () => focusOn(n);
+      results.appendChild(li);
+    });
+  });
+  search.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && found[0]) focusOn(found[0]);
+    if (e.key === 'Escape') { search.value = ''; results.innerHTML = ''; focusNode = null; }
+  });
+})();
+</script>
+</body>
+</html>
