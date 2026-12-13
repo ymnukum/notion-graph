@@ -69,7 +69,7 @@ gh workflow run graph.yml
 На нужной странице: `/embed` → вставьте ссылку → растяните блок по ширине и высоте.
 
 Параметры ссылки:
-- `?theme=dark` или `?theme=light` — принудительная тема (по умолчанию как в системе);
+- `?theme=light` — светлая тема (по умолчанию тёмная);
 - `?panel=collapsed` — свернуть панель настроек.
 
 Например: `https://<логин>.github.io/notion-graph/?theme=light&panel=collapsed`

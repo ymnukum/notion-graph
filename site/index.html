@@ -122,7 +122,7 @@
   const mq = matchMedia('(prefers-color-scheme: dark)');
   let C = {};
   function applyTheme() {
-    const theme = params.get('theme') || (mq.matches ? 'dark' : 'light');
+    const theme = params.get('theme') || 'dark';
     document.documentElement.dataset.theme = theme;
     PALETTE = PALETTES[theme] || PALETTES.dark;    const cs = getComputedStyle(document.documentElement);
     for (const k of ['node', 'text', 'accent', 'link', 'link-soft', 'link-dim', 'link-hi']) C[k] = cs.getPropertyValue('--' + k).trim();
