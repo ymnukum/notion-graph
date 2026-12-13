@@ -75,7 +75,8 @@ function idsFromUrl(href) {
 }
 
 function linksFromRichText(rt, add) {
-  for (const t of rt || []) {
+  if (!Array.isArray(rt)) return;
+  for (const t of rt) {
     if (t.type === 'mention') {
       const m = t.mention;
       if (m.type === 'page') add(m.page.id, 'link');
@@ -181,9 +182,12 @@ async function main() {
     if (p.type === 'database_id') addEdge(p.database_id, id, 'parent');
 
     // Свойства: relation и упоминания в текстовых полях
-    for (const prop of Object.values(o.properties || {})) {
-      if (prop.type === 'relation') for (const r of prop.relation || []) addEdge(id, r.id, 'relation');
-      if (prop.type === 'rich_text') linksFromRichText(prop.rich_text, (to, type) => addEdge(id, to, type));
+    // (у баз properties — это схема колонок, а не значения, поэтому только для страниц)
+    if (o.object === 'page') {
+      for (const prop of Object.values(o.properties || {})) {
+        if (prop.type === 'relation' && Array.isArray(prop.relation)) for (const r of prop.relation) addEdge(id, r.id, 'relation');
+        if (prop.type === 'rich_text') linksFromRichText(prop.rich_text, (to, type) => addEdge(id, to, type));
+      }
     }
 
     // Содержимое страницы (с кэшем по дате изменения)
