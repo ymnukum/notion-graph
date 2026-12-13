@@ -5,71 +5,81 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Граф Notion</title>
 <style>
+  /* Стиль: звёздная карта — чистый чёрный, тонкие линии, моноширинные подписи, один магентовый акцент */
   :root {
-    --bg: #1e1e1e; --node: #9b9b9b; --text: #dcddde; --muted: #8b8b8b;
-    --accent: #9aaac0; --panel: rgba(36,36,36,.9); --border: rgba(255,255,255,.08);
-    --input: rgba(255,255,255,.06);
-    --link: rgba(255,255,255,.15); --link-soft: rgba(255,255,255,.07);
-    --link-dim: rgba(255,255,255,.03); --link-hi: rgba(170,184,204,.7);
+    --bg: #000; --node: #d8d8d8; --text: #cfcfcf; --muted: #6f6f6f;
+    --accent: #d37be8; --panel: rgba(0,0,0,.72); --border: rgba(255,255,255,.14);
+    --input: rgba(255,255,255,.03);
+    --link: rgba(255,255,255,.16); --link-soft: rgba(255,255,255,.09);
+    --link-dim: rgba(255,255,255,.025); --link-hi: rgba(211,123,232,.9);
+    --star: 255,255,255;
   }
   :root[data-theme=light] {
-    --bg: #ffffff; --node: #8f8f8f; --text: #37352f; --muted: #8f8f8f;
-    --accent: #5f7690; --panel: rgba(251,251,250,.94); --border: rgba(55,53,47,.09);
-    --input: rgba(55,53,47,.05);
-    --link: rgba(55,53,47,.17); --link-soft: rgba(55,53,47,.08);
-    --link-dim: rgba(55,53,47,.03); --link-hi: rgba(95,118,144,.65);
+    --bg: #f6f5f1; --node: #2b2b2b; --text: #2b2b2b; --muted: #8a8a8a;
+    --accent: #a63fc2; --panel: rgba(246,245,241,.8); --border: rgba(0,0,0,.14);
+    --input: rgba(0,0,0,.03);
+    --link: rgba(0,0,0,.18); --link-soft: rgba(0,0,0,.1);
+    --link-dim: rgba(0,0,0,.03); --link-hi: rgba(166,63,194,.85);
+    --star: 0,0,0;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
-    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif; }
-  #graph { position: fixed; inset: 0; }
+    font: 11px/1.45 "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace; letter-spacing: .02em; }
+  #stars, #graph { position: fixed; inset: 0; }
+  #stars { pointer-events: none; }
 
-  .panel { position: fixed; top: 12px; left: 12px; width: 236px; padding: 8px;
-    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
-    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); z-index: 2; }
+  .panel { position: fixed; top: 14px; left: 14px; width: 244px; padding: 8px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 2px;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); z-index: 2; }
   .row { display: flex; gap: 6px; align-items: center; }
-  .search { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px;
-    background: var(--input); color: var(--text); font: inherit; outline: none; }
-  .search:focus { border-color: var(--accent); }
-  .icon-btn { width: 30px; height: 30px; flex: none; border: 1px solid var(--border); border-radius: 7px; background: var(--input);
-    color: var(--muted); cursor: pointer; display: grid; place-items: center; font-size: 13px; padding: 0; }
-  .icon-btn:hover { color: var(--text); }
+  .search { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
+    background: transparent; color: var(--text); font: inherit; outline: none; }
+  .search::placeholder { color: var(--muted); text-transform: uppercase; letter-spacing: .12em; font-size: 10px; }
+  .search:focus { border-bottom-color: var(--accent); }
+  .icon-btn { width: 28px; height: 28px; flex: none; border: 1px solid var(--border); border-radius: 50%; background: transparent;
+    color: var(--muted); cursor: pointer; display: grid; place-items: center; font-size: 11px; padding: 0; transition: .15s; }
+  .icon-btn:hover { color: var(--text); border-color: var(--text); }
   .results { margin: 6px 0 0; padding: 0; list-style: none; max-height: 180px; overflow: auto; }
   .results:empty { display: none; }
-  .results li { padding: 5px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .results li:hover, .results li.sel { background: var(--input); }
-  .body { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 6px; }
+  .results li { padding: 5px 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .results li:hover, .results li.sel { color: var(--accent); }
+  .body { margin-top: 8px; border-top: 1px dotted var(--border); padding-top: 6px; }
   .panel.collapsed .body { display: none; }
-  .opt { display: flex; align-items: center; justify-content: space-between; padding: 5px 2px; cursor: pointer; user-select: none; }
+  .opt { display: flex; align-items: center; justify-content: space-between; padding: 4px 2px; cursor: pointer; user-select: none;
+    text-transform: uppercase; letter-spacing: .1em; font-size: 9.5px; color: var(--muted); }
+  .opt:hover { color: var(--text); }
   .opt input { display: none; }
-  .sw { width: 28px; height: 16px; border-radius: 9px; background: var(--border); position: relative; transition: .15s; flex: none; }
-  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); transition: .15s; }
-  .opt input:checked + .sw { background: var(--accent); }
-  .opt input:checked + .sw::after { left: 14px; background: #fff; }
+  .sw { width: 24px; height: 12px; border-radius: 6px; border: 1px solid var(--border); position: relative; transition: .15s; flex: none; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); transition: .15s; }
+  .opt input:checked + .sw { border-color: var(--accent); }
+  .opt input:checked + .sw::after { left: 14px; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
 
-  .status { position: fixed; left: 14px; bottom: 10px; color: var(--muted); font-size: 11px; z-index: 2; pointer-events: none; }
+  .status { position: fixed; left: 16px; bottom: 12px; color: var(--muted); font-size: 9.5px; z-index: 2; pointer-events: none;
+    text-transform: uppercase; letter-spacing: .14em; }
   .hint { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; pointer-events: none;
-    padding: 6px 12px; border-radius: 8px; font-size: 12px; background: var(--panel); border: 1px solid var(--border);
-    opacity: 0; transition: opacity .25s; }
+    padding: 6px 12px; border-radius: 2px; font-size: 10px; text-transform: uppercase; letter-spacing: .12em;
+    background: var(--panel); border: 1px solid var(--border); opacity: 0; transition: opacity .25s; }
   .hint.show { opacity: 1; }
-  .legend { position: fixed; right: 12px; top: 12px; width: 230px; max-height: calc(100% - 24px); overflow: auto; padding: 6px;
-    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; z-index: 2;
-    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  .legend { position: fixed; right: 14px; top: 14px; width: 236px; max-height: calc(100% - 28px); overflow: auto; padding: 8px 6px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 2px; z-index: 2;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
   .legend:empty { display: none; }
-  .legend-title { color: var(--muted); font-size: 11px; padding: 2px 6px 4px; }
-  .legend-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 6px; border: 0; border-radius: 6px;
-    background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-  .legend-item:hover { background: var(--input); }
-  .legend-item.on { background: var(--input); box-shadow: inset 0 0 0 1px var(--border); }
-  .legend-item i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .legend-title { color: var(--muted); font-size: 9.5px; padding: 0 6px 6px; text-transform: uppercase; letter-spacing: .16em;
+    border-bottom: 1px dotted var(--border); margin-bottom: 4px; }
+  .legend-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 5px 6px; border: 0; border-radius: 0;
+    background: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer; transition: color .15s; }
+  .legend-item:hover, .legend-item.on { color: var(--text); }
+  .legend-item i { width: 7px; height: 7px; border-radius: 50%; flex: none; box-shadow: 0 0 0 3px var(--bg), 0 0 0 4px currentColor; }
+  .legend-item.on i { box-shadow: 0 0 0 3px var(--bg), 0 0 0 4px var(--accent), 0 0 10px var(--accent); }
   .legend-item span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .legend-item em { font-style: normal; color: var(--muted); font-size: 11px; }
+  .legend-item em { font-style: normal; font-size: 9.5px; opacity: .7; }
   @media (max-width: 620px) { .legend { top: auto; bottom: 30px; max-height: 40%; } }
-  .tip { position: fixed; z-index: 3; pointer-events: none; padding: 4px 8px; border-radius: 6px; font-size: 12px;
-    background: var(--panel); border: 1px solid var(--border); display: none; max-width: 280px; }
+  .tip { position: fixed; z-index: 3; pointer-events: none; padding: 4px 8px; border-radius: 2px; font-size: 10.5px;
+    background: var(--panel); border: 1px solid var(--border); border-left: 2px solid var(--accent); display: none; max-width: 300px; }
 </style>
 </head>
 <body>
+<canvas id="stars"></canvas>
 <div id="graph"></div>
 
 <div class="panel" id="panel">
@@ -108,12 +118,12 @@
   const $ = (id) => document.getElementById(id);
   const params = new URLSearchParams(location.search);
   const REFRESH_MS = 5 * 60 * 1000;
-  const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif';
-  // Спокойные оттенки в духе цветов самого Notion: синий, оранжевый, зелёный, фиолетовый,
-  // охра, красный, розовый, коричневый, серо-голубой, оливковый
+  const FONT = '"JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace';
+  // Цвета как на картах-инфографиках: песочный, кармин, стальной синий, шалфей, лаванда,
+  // янтарь, пыльная роза, бирюза, серый, олива
   const PALETTES = {
-    dark: ['#6f95c4', '#c48a5c', '#6fa585', '#9a82c2', '#c4a35f', '#c4706a', '#c27a9f', '#a08a78', '#7f9aa6', '#9aa071'],
-    light: ['#4a7aab', '#b9733d', '#4f8a66', '#8064ad', '#ad8a3d', '#b4574f', '#ad5c87', '#8a6e5a', '#5f7f8c', '#7e8450'],
+    dark: ['#e2cba4', '#c9534b', '#6f9bd1', '#82b08a', '#a98bd8', '#d79c55', '#d483a5', '#86c2c0', '#b3b3b3', '#aaa56c'],
+    light: ['#a6844f', '#b23d36', '#3f6fa8', '#4f8a5b', '#7a5bb0', '#b77a2e', '#b0577f', '#3f8f8c', '#707070', '#7c7840'],
   };
   let PALETTE = PALETTES.dark;
   const EMBEDDED = window.self !== window.top;
@@ -124,8 +134,33 @@
   function applyTheme() {
     const theme = params.get('theme') || 'dark';
     document.documentElement.dataset.theme = theme;
-    PALETTE = PALETTES[theme] || PALETTES.dark;    const cs = getComputedStyle(document.documentElement);
-    for (const k of ['node', 'text', 'accent', 'link', 'link-soft', 'link-dim', 'link-hi']) C[k] = cs.getPropertyValue('--' + k).trim();
+    PALETTE = PALETTES[theme] || PALETTES.dark;
+    const cs = getComputedStyle(document.documentElement);
+    for (const k of ['bg', 'node', 'text', 'muted', 'accent', 'link', 'link-soft', 'link-dim', 'link-hi', 'star']) C[k] = cs.getPropertyValue('--' + k).trim();
+    drawStars();
+  }
+
+  // Звёздная пыль на фоне: рисуется один раз, на производительность не влияет
+  function drawStars() {
+    const cv = document.getElementById('stars');
+    if (!cv) return;
+    const dpr = window.devicePixelRatio || 1;
+    cv.width = innerWidth * dpr;
+    cv.height = innerHeight * dpr;
+    cv.style.width = innerWidth + 'px';
+    cv.style.height = innerHeight + 'px';
+    const ctx = cv.getContext('2d');
+    ctx.scale(dpr, dpr);
+    let s = 42;
+    const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+    const count = Math.round((innerWidth * innerHeight) / 2600);
+    for (let i = 0; i < count; i++) {
+      const big = rnd() < 0.04;
+      ctx.fillStyle = `rgba(${C.star},${big ? 0.5 : 0.08 + rnd() * 0.22})`;
+      ctx.beginPath();
+      ctx.arc(rnd() * innerWidth, rnd() * innerHeight, big ? 0.9 : 0.35 + rnd() * 0.45, 0, 6.283);
+      ctx.fill();
+    }
   }
   applyTheme();
   mq.addEventListener('change', () => { applyTheme(); if (nodeById.size) colorGroups(); });
@@ -144,14 +179,21 @@
   let rootNodes = [];
   // примерный прямоугольник подписи под узлом (в координатах графа)
   const labelBox = (n, scale) => {
-    const fs = (n.isRoot ? 14 : 11.5) / scale;
-    const w = labelOf(n).length * fs * 0.56 + 4 / scale;
-    const top = n.y + radius(n) + (n.isRoot ? 6 : 3) / scale;
-    return { x0: n.x - w / 2, x1: n.x + w / 2, y0: top, y1: top + fs * 1.25 };
+    if (n.isRoot) {
+      // подпись главной страницы справа от орбиты: выноска + текст капсом
+      const fs = 10.5 / scale;
+      const x0 = n.x + radius(n) + 13;
+      const w = 20 / scale + labelOf(n).length * (fs * 0.62 + 1.4 / scale);
+      return { x0: n.x - radius(n) - 13, x1: x0 + w, y0: n.y - fs, y1: n.y + fs };
+    }
+    const fs = 9.5 / scale;
+    const w = labelOf(n).length * fs * 0.62 + 4 / scale;
+    const top = n.y + radius(n) + 3 / scale;
+    return { x0: n.x - w / 2, x1: n.x + w / 2, y0: top, y1: top + fs * 1.3 };
   };
 
   let focusGroup = null;        // выбранная в легенде главная страница
-  const radius = (n) => (n.isRoot ? Math.max(8, 4 + Math.sqrt(n.deg || 0) * 1.4) : 2.2 + Math.sqrt(n.deg || 0) * 1.25);
+  const radius = (n) => (n.isRoot ? Math.max(7, 3.5 + Math.sqrt(n.deg || 0) * 1.1) : 1.5 + Math.sqrt(n.deg || 0) * 0.95);
   const active = () => hoverNode || focusNode;
   const idOf = (x) => (typeof x === 'object' ? x.id : x);
   const isNear = (a, n) => a === n || (neighbors.get(a.id)?.has(n.id) ?? false);
@@ -209,19 +251,52 @@
       const hi = a ? isNear(a, n) : focusGroup ? n.root === focusGroup : true;
       const r = radius(n) * (n._grow ?? 1);
       if (n._grow !== undefined && n._grow < 1) n._grow = Math.min(1, n._grow + 0.08);
-      const color = a === n ? C.accent : (opts.groups && n.color) || C.node;
-      ctx.globalAlpha = hi ? 1 : 0.12;
+      const gc = (opts.groups && n.color) || C.node;
+      const hair = 0.8 / scale;
+      ctx.globalAlpha = hi ? 1 : 0.1;
+
       if (n.isRoot) {
-        // главная страница: цветное кольцо-ореол вокруг
+        // Главная страница — «планета»: светящееся ядро и две орбиты, сплошная и пунктирная
+        const ring = r + 6;
+        ctx.lineWidth = hair;
+        ctx.strokeStyle = gc;
         ctx.beginPath();
-        ctx.arc(n.x, n.y, r + 4 / Math.max(scale, 0.4), 0, 2 * Math.PI);
-        ctx.fillStyle = color + '40';
+        ctx.arc(n.x, n.y, ring, 0, 2 * Math.PI);
+        ctx.stroke();
+        ctx.setLineDash([1.2 / scale, 3 / scale]);
+        ctx.globalAlpha *= 0.7;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, ring + 7, 0, 2 * Math.PI);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = hi ? 1 : 0.1;
+        ctx.shadowColor = a === n ? C.accent : gc;
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r * 0.62, 0, 2 * Math.PI);
+        ctx.fillStyle = a === n ? C.accent : '#ffffff';
+        if (document.documentElement.dataset.theme === 'light' && a !== n) ctx.fillStyle = gc;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      } else if (a === n) {
+        // наведённая страница — магентовая точка с тонким кольцом
+        ctx.fillStyle = C.accent;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r + 0.5, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.lineWidth = hair;
+        ctx.strokeStyle = C.accent;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r + 4, 0, 2 * Math.PI);
+        ctx.stroke();
+      } else {
+        // обычные страницы — маленькие «звёзды», крупнее и ярче у тех, где больше связей
+        ctx.fillStyle = gc;
+        ctx.globalAlpha *= n.deg > 2 ? 1 : 0.75;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r, 0, 2 * Math.PI);
         ctx.fill();
       }
-      ctx.beginPath();
-      ctx.arc(n.x, n.y, r, 0, 2 * Math.PI);
-      ctx.fillStyle = color;
-      ctx.fill();
 
       // Подписи: главные страницы — всегда (кроме момента, когда наведено на другую страницу),
       // остальные — только при приближении и только если не налезают на уже нарисованные.
@@ -235,12 +310,31 @@
         else placed.push(box);
       }
       if (alpha > 0.02) {
-        ctx.font = n.isRoot ? `600 ${14 / scale}px ${FONT}` : `${11.5 / scale}px ${FONT}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
         ctx.globalAlpha = alpha;
-        ctx.fillStyle = n.isRoot && opts.groups && n.color ? n.color : C.text;
-        ctx.fillText(labelOf(n), n.x, n.y + r + (n.isRoot ? 6 : 3) / scale);
+        if (n.isRoot) {
+          // подпись сбоку с тонкой выноской, как на картах
+          const x0 = n.x + r + 13, len = 16 / scale;
+          ctx.lineWidth = hair;
+          ctx.strokeStyle = gc;
+          ctx.beginPath();
+          ctx.moveTo(x0 + 1 / scale, n.y);
+          ctx.lineTo(x0 + len, n.y);
+          ctx.stroke();
+          ctx.font = `500 ${10.5 / scale}px ${FONT}`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          if ('letterSpacing' in ctx) ctx.letterSpacing = `${1.4 / scale}px`;
+          ctx.fillStyle = gc;
+          ctx.fillText(labelOf(n).toUpperCase(), x0 + len + 4 / scale, n.y);
+          if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+        } else {
+          ctx.font = `${9.5 / scale}px ${FONT}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.fillStyle = C.text;
+          ctx.globalAlpha = alpha * 0.85;
+          ctx.fillText(labelOf(n), n.x, n.y + r + 3 / scale);
+        }
       }
       ctx.globalAlpha = 1;
     })
@@ -253,16 +347,20 @@
     .linkColor((l) => {
       const a = active();
       if (a) return idOf(l.source) === a.id || idOf(l.target) === a.id ? C['link-hi'] : C['link-dim'];
+      const s = l.source, t = l.target;
       if (focusGroup) {
-        const s = l.source, t = l.target;
-        return s.root === focusGroup && t.root === focusGroup ? (s.color || C.node) + '88' : C['link-dim'];
+        return s.root === focusGroup && t.root === focusGroup ? (s.color || C.node) + 'aa' : C['link-dim'];
       }
+      // тонкие цветные «траектории»: связи внутри раздела окрашены его цветом, между разделами — белые
+      if (opts.groups && s.color && s.root === t.root) return s.color + (l.type === 'parent' ? '38' : '5c');
       return l.type === 'parent' ? C['link-soft'] : C.link;
     })
     .linkWidth((l) => {
       const a = active();
-      return a && (idOf(l.source) === a.id || idOf(l.target) === a.id) ? 1.4 : 0.7;
+      return a && (idOf(l.source) === a.id || idOf(l.target) === a.id) ? 1.1 : 0.45;
     })
+    // связи — плавные дуги, как орбиты
+    .linkCurvature((l) => (l.type === 'parent' ? 0.12 : 0.28))
     .onNodeHover((n) => {
       hoverNode = n || null;
       el.style.cursor = n ? 'pointer' : '';
@@ -324,7 +422,7 @@
     tip.style.left = e.clientX + 14 + 'px';
     tip.style.top = e.clientY + 14 + 'px';
   });
-  const resize = () => Graph.width(innerWidth).height(innerHeight);
+  const resize = () => { Graph.width(innerWidth).height(innerHeight); drawStars(); };
   addEventListener('resize', resize);
   resize();
 
