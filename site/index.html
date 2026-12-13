@@ -31,7 +31,7 @@
   #stars, #graph { position: fixed; inset: 0; }
   #stars { pointer-events: none; }
 
-  .panel { position: fixed; top: 14px; left: 14px; width: 244px; padding: 8px;
+  .panel { position: fixed; top: 14px; left: 14px; width: 272px; padding: 8px;
     background: var(--panel); border: 1px solid var(--border); border-radius: 2px;
     backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); z-index: 2; }
   .row { display: flex; gap: 6px; align-items: center; }
@@ -42,6 +42,8 @@
   .icon-btn { width: 28px; height: 28px; flex: none; border: 1px solid var(--border); border-radius: 50%; background: transparent;
     color: var(--muted); cursor: pointer; display: grid; place-items: center; font-size: 11px; padding: 0; transition: .15s; }
   .icon-btn:hover { color: var(--text); border-color: var(--text); }
+  .icon-btn.on { color: var(--accent); border-color: var(--accent); box-shadow: 0 0 8px rgba(211,123,232,.35); }
+  #sphere { position: fixed; inset: 0; display: none; touch-action: none; }
   .results { margin: 6px 0 0; padding: 0; list-style: none; max-height: 180px; overflow: auto; }
   .results:empty { display: none; }
   .results li { padding: 5px 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -84,12 +86,14 @@
 <body>
 <canvas id="stars"></canvas>
 <div id="graph"></div>
+<canvas id="sphere"></canvas>
 
 <div class="panel" id="panel">
   <div class="row">
     <input class="search" id="search" placeholder="Найти страницу…" autocomplete="off">
     <button class="icon-btn" id="replay" title="Анимация роста">▶</button>
     <button class="icon-btn" id="fit" title="Показать всё">⤢</button>
+    <button class="icon-btn" id="view" title="Сфера / граф">◍</button>
     <button class="icon-btn" id="toggle" title="Настройки">☰</button>
   </div>
   <ul class="results" id="results"></ul>
@@ -176,6 +180,8 @@
   let raw = { links: [] };
   let neighbors = new Map();
   let hoverNode = null, focusNode = null;
+  let sphereOn = false;         // режим «Сфера»
+  let onScreen = true;          // виджет виден на экране
   let revealed = null;          // во время анимации роста — какие узлы уже показаны
   let growTimer = null;
   let userMoved = false;        // пользователь сам двигал камеру — не мешаем ему автоприближением
@@ -250,6 +256,7 @@
       if (!active()) for (const n of rootNodes) if (n.x !== undefined) placed.push(labelBox(n, scale));
     })
     .nodeCanvasObject((n, ctx, scale) => {
+      if (sphereOn) return;     // в режиме сферы рисует свой холст
       // то, что за краем экрана, не рисуем
       if (view && (n.x < view.x0 || n.x > view.x1 || n.y < view.y0 || n.y > view.y1)) return;
       const a = active();
@@ -401,7 +408,8 @@
   // ---------- Производительность и прокрутка в Notion ----------
   // Когда виджет прокручен за экран, анимация полностью останавливается
   new IntersectionObserver(([e]) => {
-    if (e.isIntersecting) Graph.resumeAnimation();
+    onScreen = e.isIntersecting;
+    if (e.isIntersecting) { if (!sphereOn || S.simOn) Graph.resumeAnimation(); }
     else Graph.pauseAnimation();
   }).observe(el);
 
@@ -427,9 +435,413 @@
     tip.style.left = e.clientX + 14 + 'px';
     tip.style.top = e.clientY + 14 + 'px';
   });
-  const resize = () => { Graph.width(innerWidth).height(innerHeight); drawStars(); };
+  const resize = () => { Graph.width(innerWidth).height(innerHeight); drawStars(); if (sphereOn) sizeSphere(); };
   addEventListener('resize', resize);
   resize();
+
+  // ---------- Сфера: граф, натянутый на вращающийся глобус ----------
+  // Живая раскладка графа (с её кластерами и «дыханием») каждый кадр проецируется на сферу
+  // равновеликой азимутальной проекцией: центр графа — передний полюс, край — обратная сторона.
+  const sc = $('sphere');
+  const sx = sc.getContext('2d');
+  const S = { yaw: 0.4, pitch: -0.22, vyaw: 0, vpitch: 0, zoom: 1, target: null, drag: null,
+    moved: false, last: 0, cx: 0, cy: 0, dmax: 1, frame: 0, hover: null, nodes: [], simUntil: 0, simOn: true };
+  // 2D-раскладку в режиме сферы гоняем только пока она меняется (рост, переключатели), потом усыпляем
+  const wakeLayout = (ms = 4000) => { S.simUntil = Math.max(S.simUntil, performance.now() + ms); };
+  const TAU = Math.PI * 2;
+  const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const DEPTH = 4;   // «расстояние камеры»: лёгкая перспектива
+
+  function sizeSphere() {
+    const dpr = window.devicePixelRatio || 1;
+    sc.width = innerWidth * dpr;
+    sc.height = innerHeight * dpr;
+    sc.style.width = innerWidth + 'px';
+    sc.style.height = innerHeight + 'px';
+    sx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function setView(on) {
+    sphereOn = on;
+    try { localStorage.setItem('graph-view', on ? 'sphere' : 'graph'); } catch {}
+    el.style.visibility = on ? 'hidden' : '';
+    sc.style.display = on ? 'block' : 'none';
+    Graph.linkVisibility(!on);
+    $('view').classList.toggle('on', on);
+    $('tip').style.display = 'none';
+    hoverNode = null;
+    if (on) {
+      sizeSphere();
+      S.last = performance.now();
+      S.frame = 0;
+      wakeLayout(4000);
+      requestAnimationFrame(sphereFrame);
+    } else {
+      if (!S.simOn) { Graph.resumeAnimation(); S.simOn = true; }
+      Graph.zoomToFit(600, 50);
+    }
+  }
+
+  // Повернуть глобус так, чтобы точка (x,y,z) оказалась прямо перед зрителем
+  function rotateTo(x, y, z, zoom) {
+    const yaw = Math.atan2(-x, z);
+    const pitch = Math.atan2(y, Math.hypot(x, z));
+    S.target = { yaw, pitch: clamp(pitch, -1.3, 1.3), zoom: zoom ?? S.zoom };
+    S.vyaw = S.vpitch = 0;
+  }
+  function sphereFocusGroup(r) {
+    if (!r) { S.target = { yaw: S.yaw, pitch: -0.22, zoom: 1 }; return; }
+    let x = 0, y = 0, z = 0;
+    for (const n of S.nodes) if (n.root === r && n._bz !== undefined) { x += n._bx; y += n._by; z += n._bz; }
+    const l = Math.hypot(x, y, z);
+    if (l) rotateTo(x / l, y / l, z / l, 1.6);
+  }
+  function sphereFocusNode(n) {
+    if (n._bz !== undefined) rotateTo(n._bx, n._by, n._bz, 2.6);
+  }
+
+  function sphereFrame(t) {
+    if (!sphereOn) return;
+    requestAnimationFrame(sphereFrame);
+    const dt = Math.min(0.05, (t - S.last) / 1000 || 0);
+    S.last = t;
+    if (!onScreen || document.hidden) return;
+    const wantSim = !!growTimer || t < S.simUntil;
+    if (wantSim && !S.simOn) { Graph.resumeAnimation(); S.simOn = true; }
+    else if (!wantSim && S.simOn) { Graph.pauseAnimation(); S.simOn = false; }
+    const tt = t / 1000;
+
+    // --- вращение: автоповорот, инерция после перетаскивания, плавный доворот к цели
+    if (S.target) {
+      const k = Math.min(1, dt * 3.2);
+      S.yaw += angDiff(S.target.yaw, S.yaw) * k;
+      S.pitch += (S.target.pitch - S.pitch) * k;
+      S.zoom += (S.target.zoom - S.zoom) * k;
+      if (Math.abs(angDiff(S.target.yaw, S.yaw)) < 0.002 && Math.abs(S.target.pitch - S.pitch) < 0.002) S.target = null;
+    } else if (!S.drag) {
+      S.yaw += S.vyaw;
+      S.pitch += S.vpitch;
+      S.vyaw *= 0.95;
+      S.vpitch *= 0.95;
+      const idle = !S.hover && !focusGroup && !focusNode;
+      if (idle) S.yaw += dt * 0.11;
+    }
+    S.pitch = clamp(S.pitch, -1.3, 1.3);
+
+    const data = Graph.graphData();
+    const nodes = (S.nodes = data.nodes);
+    const links = data.links;
+
+    // --- центр и «радиус» раскладки обновляем не каждый кадр
+    if (S.frame++ % 15 === 0 && nodes.length) {
+      let mx = 0, my = 0, c = 0;
+      for (const n of nodes) if (n.x !== undefined) { mx += n.x; my += n.y; c++; }
+      if (c) {
+        mx /= c; my /= c;
+        const ds = [];
+        for (const n of nodes) if (n.x !== undefined) ds.push(Math.hypot(n.x - mx, n.y - my));
+        ds.sort((a, b) => a - b);
+        // квантили расстояний: по ним точки раскладываются по сфере равномерно, без пустот и скоплений
+        const Q = 64, qs = [];
+        for (let i = 0; i <= Q; i++) qs.push(ds[Math.min(ds.length - 1, Math.floor((i / Q) * (ds.length - 1)))]);
+        // плавно, чтобы сфера не «дёргалась» во время роста
+        const k = S.frame === 1 || !S.qs ? 1 : 0.3;
+        S.cx += (mx - S.cx) * k;
+        S.cy += (my - S.cy) * k;
+        if (!S.qs) S.qs = qs;
+        else for (let i = 0; i <= Q; i++) S.qs[i] += (qs[i] - S.qs[i]) * k;
+      }
+    }
+
+    const W = innerWidth, H = innerHeight;
+    const R = Math.min(W, H) * 0.36 * S.zoom;
+    const ox = W / 2, oy = H / 2;
+    const cyw = Math.cos(S.yaw), syw = Math.sin(S.yaw), cp = Math.cos(S.pitch), sp = Math.sin(S.pitch);
+    const rot = (x, y, z) => {
+      const x1 = x * cyw + z * syw, z1 = -x * syw + z * cyw;
+      return [x1, y * cp - z1 * sp, y * sp + z1 * cp];
+    };
+    const proj = (x, y, z) => {
+      const k = DEPTH / (DEPTH - z);
+      return [ox + x * R * k, oy - y * R * k, k];
+    };
+
+    // --- узлы: 2D → сфера → поворот → экран
+    for (const n of nodes) {
+      if (n.x === undefined) { n._v = false; continue; }
+      const dx = n.x - S.cx, dy = n.y - S.cy;
+      // доля узлов ближе к центру (0…1) → равновеликая проекция: одинаковая плотность по всей сфере
+      const d = Math.hypot(dx, dy), qs = S.qs;
+      let q = 1;
+      if (qs) {
+        let lo = 0, hi = qs.length - 1;
+        while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (qs[mid] <= d) lo = mid; else hi = mid; }
+        const span = qs[hi] - qs[lo] || 1;
+        q = Math.min(1, (lo + clamp((d - qs[lo]) / span, 0, 1)) / (qs.length - 1));
+      }
+      const rho = 2 * Math.sqrt(q) * 0.985;
+      const th = 2 * Math.asin(rho / 2);
+      const ph = Math.atan2(dy, dx);
+      const st = Math.sin(th);
+      n._bx = st * Math.cos(ph);
+      n._by = -st * Math.sin(ph);
+      n._bz = Math.cos(th);
+      if (opts.drift) {
+        // лёгкое «дыхание» точек прямо на сфере
+        const p = n._p ?? (n._p = Math.random() * TAU);
+        n._bx += Math.cos(tt * 0.55 + p) * 0.006;
+        n._by += Math.sin(tt * 0.47 + p * 1.7) * 0.006;
+      }
+      const [x, y, z] = rot(n._bx, n._by, n._bz);
+      n._rx = x; n._ry = y; n._rz = z;
+      const [px, py, k] = proj(x, y, z);
+      n._sx = px; n._sy = py; n._k = k; n._v = true;
+    }
+
+    sx.clearRect(0, 0, W, H);
+
+    // --- атмосфера: мягкое свечение и контур горизонта
+    const glow = sx.createRadialGradient(ox, oy, R * 0.9, ox, oy, R * 1.25);
+    glow.addColorStop(0, 'rgba(211,123,232,0.05)');
+    glow.addColorStop(1, 'rgba(211,123,232,0)');
+    sx.fillStyle = glow;
+    sx.beginPath(); sx.arc(ox, oy, R * 1.25, 0, TAU); sx.fill();
+    sx.lineWidth = 0.7;
+    sx.strokeStyle = 'rgba(255,255,255,0.18)';
+    sx.beginPath(); sx.arc(ox, oy, R, 0, TAU); sx.stroke();
+
+    // --- сетка меридианов и параллелей (пунктир), спереди ярче
+    const front = new Path2D(), back = new Path2D();
+    const line = (pts) => {
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i];
+        const p = (a[2] + b[2]) / 2 > 0 ? front : back;
+        const A = proj(a[0], a[1], a[2]), B = proj(b[0], b[1], b[2]);
+        p.moveTo(A[0], A[1]); p.lineTo(B[0], B[1]);
+      }
+    };
+    for (let m = 0; m < 12; m++) {
+      const lon = (m / 12) * TAU, pts = [];
+      for (let i = 0; i <= 36; i++) {
+        const lat = -Math.PI / 2 + (i / 36) * Math.PI;
+        pts.push(rot(Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)));
+      }
+      line(pts);
+    }
+    for (const latDeg of [-60, -30, 0, 30, 60]) {
+      const lat = (latDeg * Math.PI) / 180, pts = [];
+      for (let i = 0; i <= 64; i++) {
+        const lon = (i / 64) * TAU;
+        pts.push(rot(Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)));
+      }
+      line(pts);
+    }
+    sx.setLineDash([1, 4]);
+    sx.lineWidth = 0.6;
+    sx.strokeStyle = 'rgba(255,255,255,0.05)'; sx.stroke(back);
+    sx.strokeStyle = 'rgba(255,255,255,0.16)'; sx.stroke(front);
+    sx.setLineDash([]);
+
+    // --- связи: дуги над поверхностью, сгруппированы по цвету (несколько обводок на кадр)
+    const a = hoverNode || focusNode;
+    const buckets = new Map();
+    const hiPath = new Path2D();
+    const add = (style, x0, y0, cx, cy, x1, y1) => {
+      let p = buckets.get(style);
+      if (!p) buckets.set(style, (p = new Path2D()));
+      p.moveTo(x0, y0); p.quadraticCurveTo(cx, cy, x1, y1);
+    };
+    for (const l of links) {
+      const s = l.source, t2 = l.target;
+      if (!s._v || !t2._v) continue;
+      const dot = clamp(s._rx * t2._rx + s._ry * t2._ry + s._rz * t2._rz, -1, 1);
+      const ang = Math.acos(dot);
+      let mx = s._rx + t2._rx, my = s._ry + t2._ry, mz = s._rz + t2._rz;
+      const ml = Math.hypot(mx, my, mz) || 1;
+      const lift = (1 / Math.max(0.3, Math.cos(ang / 2))) * (1.02 + ang * 0.1);
+      mx = (mx / ml) * lift; my = (my / ml) * lift; mz = (mz / ml) * lift;
+      const [qx, qy] = proj(mx, my, mz);
+      const fz = (s._rz + t2._rz) / 2;
+      if (a && (s === a || t2 === a)) {
+        hiPath.moveTo(s._sx, s._sy); hiPath.quadraticCurveTo(qx, qy, t2._sx, t2._sy);
+        continue;
+      }
+      let style;
+      if (a) style = 'rgba(255,255,255,0.02)';
+      else if (focusGroup) {
+        style = s.root === focusGroup && t2.root === focusGroup && s.color
+          ? s.color + (fz > 0 ? 'aa' : '33') : 'rgba(255,255,255,0.02)';
+      } else if (opts.groups && s.color && s.root === t2.root) {
+        style = s.color + (fz > 0 ? (l.type === 'parent' ? '40' : '66') : '14');
+      } else {
+        style = fz > 0 ? (l.type === 'parent' ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.18)') : 'rgba(255,255,255,0.035)';
+      }
+      add(style, s._sx, s._sy, qx, qy, t2._sx, t2._sy);
+    }
+    sx.lineWidth = 0.55;
+    for (const [style, p] of buckets) { sx.strokeStyle = style; sx.stroke(p); }
+    if (a) { sx.lineWidth = 1.1; sx.strokeStyle = C['link-hi']; sx.stroke(hiPath); }
+
+    // --- узлы: сначала обратная сторона, потом лицевая
+    const zoomK = Math.sqrt(S.zoom);
+    const drawNode = (n) => {
+      const hi = a ? isNear(a, n) : focusGroup ? n.root === focusGroup : true;
+      const depthA = n._rz >= 0 ? 0.6 + 0.4 * n._rz : 0.12 + 0.2 * (1 + n._rz);
+      const r = radius(n) * 0.8 * n._k * zoomK * (n._grow ?? 1);
+      const gc = (opts.groups && n.color) || C.node;
+      sx.globalAlpha = depthA * (hi ? 1 : 0.12);
+      if (n.isRoot) {
+        const ring = r + 5 * n._k;
+        sx.lineWidth = 0.8;
+        sx.strokeStyle = gc;
+        sx.beginPath(); sx.arc(n._sx, n._sy, ring, 0, TAU); sx.stroke();
+        sx.setLineDash([1.2, 3]);
+        sx.beginPath(); sx.arc(n._sx, n._sy, ring + 6 * n._k, 0, TAU); sx.stroke();
+        sx.setLineDash([]);
+        if (n._rz > 0) { sx.shadowColor = a === n ? C.accent : gc; sx.shadowBlur = 14; }
+        sx.fillStyle = a === n ? C.accent : '#ffffff';
+        sx.beginPath(); sx.arc(n._sx, n._sy, r * 0.62, 0, TAU); sx.fill();
+        sx.shadowBlur = 0;
+      } else if (a === n) {
+        sx.fillStyle = C.accent;
+        sx.beginPath(); sx.arc(n._sx, n._sy, r + 0.6, 0, TAU); sx.fill();
+        sx.lineWidth = 0.8; sx.strokeStyle = C.accent;
+        sx.beginPath(); sx.arc(n._sx, n._sy, r + 4, 0, TAU); sx.stroke();
+      }
+    };
+    // обычные точки рисуем пачками: одна заливка на цвет и уровень яркости, а не на каждую точку
+    const dots = new Map();
+    const special = [];
+    const fronts = [];
+    for (const n of nodes) {
+      if (!n._v) continue;
+      if (n._rz >= 0) fronts.push(n);
+      if (n.isRoot || n === a) { special.push(n); continue; }
+      const hi = a ? isNear(a, n) : focusGroup ? n.root === focusGroup : true;
+      const depthA = n._rz >= 0 ? 0.6 + 0.4 * n._rz : 0.12 + 0.2 * (1 + n._rz);
+      const lvl = Math.round(depthA * (hi ? 1 : 0.12) * 10);
+      if (!lvl) continue;
+      const gc = (opts.groups && n.color) || C.node;
+      const key = lvl + gc;
+      let d = dots.get(key);
+      if (!d) dots.set(key, (d = { lvl, gc, p: new Path2D() }));
+      const r = Math.max(0.9, radius(n) * n._k * zoomK * (n._grow ?? 1));
+      d.p.moveTo(n._sx + r, n._sy);
+      d.p.arc(n._sx, n._sy, r, 0, TAU);
+    }
+    for (const d of [...dots.values()].sort((p, q) => p.lvl - q.lvl)) {
+      sx.globalAlpha = d.lvl / 10;
+      sx.fillStyle = d.gc;
+      sx.fill(d.p);
+    }
+    special.sort((p, q) => p._rz - q._rz);
+    for (const n of special) drawNode(n);
+    fronts.sort((p, q) => p._rz - q._rz);
+
+    // --- подписи: главные страницы на лицевой стороне, остальные — при приближении без наложений
+    const boxes = [];
+    const hit = (b) => boxes.some((p) => b.x0 < p.x1 && b.x1 > p.x0 && b.y0 < p.y1 && b.y1 > p.y0);
+    sx.textBaseline = 'middle';
+    for (const n of fronts) {
+      if (!n.isRoot || n._rz < 0.05) continue;
+      if (a && a !== n) continue;
+      const hi = focusGroup ? n.root === focusGroup : true;
+      const gc = (opts.groups && n.color) || C.node;
+      const r = radius(n) * 0.8 * n._k * zoomK;
+      const x0 = n._sx + r + 12 * n._k, len = 14;
+      const text = labelOf(n).toUpperCase();
+      sx.font = `500 10.5px ${FONT}`;
+      if ('letterSpacing' in sx) sx.letterSpacing = '1.4px';
+      const w = n._lw ?? (n._lw = sx.measureText(text).width);
+      boxes.push({ x0: n._sx - r - 12, x1: x0 + len + 4 + w, y0: n._sy - 9, y1: n._sy + 9 });
+      sx.globalAlpha = Math.min(1, n._rz * 2.5) * (hi ? 1 : 0.3);
+      sx.strokeStyle = gc; sx.lineWidth = 0.8;
+      sx.beginPath(); sx.moveTo(x0, n._sy); sx.lineTo(x0 + len, n._sy); sx.stroke();
+      sx.fillStyle = gc;
+      sx.textAlign = 'left';
+      sx.fillText(text, x0 + len + 4, n._sy);
+      if ('letterSpacing' in sx) sx.letterSpacing = '0px';
+    }
+    if (S.zoom > 1.5) {
+      sx.font = `9.5px ${FONT}`;
+      sx.textAlign = 'center';
+      sx.fillStyle = C.text;
+      for (let i = fronts.length - 1; i >= 0; i--) {
+        const n = fronts[i];
+        if (n.isRoot || n._rz < 0.35 || n === a) continue;
+        if (a ? !isNear(a, n) : focusGroup ? n.root !== focusGroup : false) continue;
+        const text = labelOf(n);
+        const w = text.length * 5.9;
+        const y = n._sy + radius(n) * n._k * zoomK + 8;
+        const b = { x0: n._sx - w / 2, x1: n._sx + w / 2, y0: y - 6, y1: y + 6 };
+        if (hit(b)) continue;
+        boxes.push(b);
+        sx.globalAlpha = Math.min(1, (S.zoom - 1.5) / 0.6) * Math.min(1, (n._rz - 0.35) * 3) * 0.85;
+        sx.fillText(text, n._sx, y);
+      }
+    }
+    sx.globalAlpha = 1;
+  }
+
+  // --- управление сферой: перетаскивание, инерция, колёсико, наведение, клик
+  function pickSphere(mx, my) {
+    let best = null, bd = Infinity;
+    for (const n of S.nodes) {
+      if (!n._v || n._rz < -0.05) continue;
+      const r = Math.max(6, radius(n) * 0.8 * n._k * Math.sqrt(S.zoom) + 3);
+      const d = Math.hypot(n._sx - mx, n._sy - my);
+      if (d < r && d - n._rz * 2 < bd) { bd = d - n._rz * 2; best = n; }
+    }
+    return best;
+  }
+  sc.addEventListener('pointerdown', (e) => {
+    sc.setPointerCapture(e.pointerId);
+    S.drag = { x: e.clientX, y: e.clientY };
+    S.moved = false;
+    S.target = null;
+    if (EMBEDDED) setZoom(true);
+  });
+  sc.addEventListener('pointermove', (e) => {
+    const tip = $('tip');
+    tip.style.left = e.clientX + 14 + 'px';
+    tip.style.top = e.clientY + 14 + 'px';
+    if (S.drag) {
+      const dx = e.clientX - S.drag.x, dy = e.clientY - S.drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 3) S.moved = true;
+      S.drag = { x: e.clientX, y: e.clientY };
+      S.vyaw = dx * 0.0055;
+      S.vpitch = dy * 0.0055;
+      S.yaw += S.vyaw;
+      S.pitch = clamp(S.pitch + S.vpitch, -1.3, 1.3);
+      return;
+    }
+    const n = pickSphere(e.clientX, e.clientY);
+    S.hover = n;
+    hoverNode = n;
+    sc.style.cursor = n ? 'pointer' : 'grab';
+    if (n) { tip.textContent = nameOf(n); tip.style.display = 'block'; } else tip.style.display = 'none';
+  });
+  sc.addEventListener('pointerup', (e) => {
+    const wasDrag = S.moved;
+    S.drag = null;
+    if (wasDrag) return;
+    const n = pickSphere(e.clientX, e.clientY);
+    if (n) openPage(n.url);
+    else { focusNode = null; selectGroup(null); }
+  });
+  sc.addEventListener('pointerleave', () => { S.hover = null; hoverNode = null; $('tip').style.display = 'none'; });
+  sc.addEventListener('wheel', (e) => {
+    if (EMBEDDED && !Graph.enableZoomInteraction()) {
+      hint.classList.add('show');
+      clearTimeout(hintTimer);
+      hintTimer = setTimeout(() => hint.classList.remove('show'), 1400);
+      return;
+    }
+    e.preventDefault();
+    S.target = null;
+    S.zoom = clamp(S.zoom * Math.exp(-e.deltaY * 0.0015), 0.5, 5);
+  }, { passive: false });
 
   // ---------- Данные ----------
   function render() {
@@ -451,6 +863,7 @@
     for (const n of nodes) n.deg = deg.get(n.id) || 0;
     if (!opts.orphans) nodes = nodes.filter((n) => n.deg > 0 || (revealed && n.totalDeg > 0));
     Graph.graphData({ nodes, links });
+    if (sphereOn) wakeLayout(4000);
   }
 
   function colorGroups() {
@@ -493,6 +906,7 @@
   function selectGroup(r) {
     focusGroup = r;
     document.querySelectorAll('.legend-item').forEach((b) => b.classList.toggle('on', b.dataset.root === r));
+    if (sphereOn) { focusNode = null; sphereFocusGroup(r); return; }
     if (r) {
       userMoved = true;
       focusNode = null;
@@ -609,8 +1023,22 @@
   const panel = $('panel');
   if (innerWidth < 560 || params.get('panel') === 'collapsed') panel.classList.add('collapsed');
   $('toggle').onclick = () => panel.classList.toggle('collapsed');
-  $('fit').onclick = () => { focusNode = null; selectGroup(null); Graph.zoomToFit(600, 50); };
+  $('fit').onclick = () => {
+    focusNode = null;
+    selectGroup(null);
+    if (sphereOn) S.target = { yaw: S.yaw, pitch: -0.22, zoom: 1 };
+    else Graph.zoomToFit(600, 50);
+  };
   $('replay').onclick = () => { focusNode = null; grow(); };
+  $('view').onclick = () => setView(!sphereOn);
+  document.fonts?.ready.then(() => { for (const n of nodeById.values()) n._lw = undefined; });
+  // начальный режим: ?view=sphere|graph, иначе последний выбранный
+  {
+    let saved = null;
+    try { saved = localStorage.getItem('graph-view'); } catch {}
+    const v = params.get('view') || saved;
+    if (v === 'sphere') setView(true);
+  }
   panel.querySelectorAll('input[data-opt]').forEach((inp) => {
     inp.onchange = () => {
       const k = inp.dataset.opt;
@@ -627,6 +1055,7 @@
     userMoved = true;
     results.innerHTML = '';
     search.value = nameOf(n);
+    if (sphereOn) { sphereFocusNode(n); return; }
     Graph.centerAt(n.x, n.y, 700);
     Graph.zoom(3.2, 700);
   }
