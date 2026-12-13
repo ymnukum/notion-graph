@@ -154,6 +154,24 @@
     return (n._label = t.length > 42 ? t.slice(0, 40) + '…' : t);
   };
 
+  // Открыть страницу в той же вкладке. Во встроенном виде это переход всей вкладки Notion;
+  // если Notion такой переход запретит, через мгновение откроем в новой вкладке.
+  let leaving = false;
+  addEventListener('pagehide', () => { leaving = true; });
+  function openPage(url) {
+    if (!url) return;
+    if (!EMBEDDED) { location.href = url; return; }
+    try {
+      const a = document.createElement('a');
+      a.href = url;
+      a.target = '_top';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch {}
+    setTimeout(() => { if (!leaving && !document.hidden) window.open(url, '_blank', 'noopener'); }, 1500);
+  }
+
   // ---------- Граф ----------
   const el = $('graph');
   const Graph = ForceGraph()(el)
@@ -245,7 +263,7 @@
       if (n) { tip.textContent = (n.icon ? n.icon + ' ' : '') + n.title; tip.style.display = 'block'; }
       else tip.style.display = 'none';
     })
-    .onNodeClick((n) => window.open(n.url, '_blank', 'noopener'))
+    .onNodeClick((n) => openPage(n.url))
     .onBackgroundClick(() => { focusNode = null; selectGroup(null); });
 
   Graph.d3Force('charge').strength(-70).distanceMax(400).theta(1.1);
