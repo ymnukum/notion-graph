@@ -359,6 +359,7 @@
     .linkColor((l) => {
       const a = active();
       if (a) return idOf(l.source) === a.id || idOf(l.target) === a.id ? C['link-hi'] : C['link-dim'];
+      if (l.bridge) return 'rgba(255,255,255,0.7)';
       const s = l.source, t = l.target;
       if (focusGroup) {
         return s.root === focusGroup && t.root === focusGroup ? (s.color || C.node) + 'aa' : C['link-dim'];
@@ -369,10 +370,16 @@
     })
     .linkWidth((l) => {
       const a = active();
+      if (l.bridge) return 1.4;
       return a && (idOf(l.source) === a.id || idOf(l.target) === a.id) ? 1.1 : 0.45;
     })
     // связи — плавные дуги, как орбиты
-    .linkCurvature((l) => (l.type === 'parent' ? 0.12 : 0.28))
+    .linkCurvature((l) => (l.bridge ? 0.35 : l.type === 'parent' ? 0.12 : 0.28))
+    // по мостам между системами бегут огоньки — «поток данных»
+    .linkDirectionalParticles((l) => (l.bridge ? 4 : 0))
+    .linkDirectionalParticleWidth(2.6)
+    .linkDirectionalParticleSpeed(0.004)
+    .linkDirectionalParticleColor(() => C.accent)
     .onNodeHover((n) => {
       hoverNode = n || null;
       el.style.cursor = n ? 'pointer' : '';
@@ -647,6 +654,7 @@
     const a = hoverNode || focusNode;
     const buckets = new Map();
     const hiPath = new Path2D();
+    const bridges = [];
     const add = (style, x0, y0, cx, cy, x1, y1) => {
       let p = buckets.get(style);
       if (!p) buckets.set(style, (p = new Path2D()));
@@ -663,6 +671,7 @@
       mx = (mx / ml) * lift; my = (my / ml) * lift; mz = (mz / ml) * lift;
       const [qx, qy] = proj(mx, my, mz);
       const fz = (s._rz + t2._rz) / 2;
+      if (l.bridge) { bridges.push([s, t2, qx, qy]); continue; }
       if (a && (s === a || t2 === a)) {
         hiPath.moveTo(s._sx, s._sy); hiPath.quadraticCurveTo(qx, qy, t2._sx, t2._sy);
         continue;
@@ -682,6 +691,28 @@
     sx.lineWidth = 0.55;
     for (const [style, p] of buckets) { sx.strokeStyle = style; sx.stroke(p); }
     if (a) { sx.lineWidth = 1.1; sx.strokeStyle = C['link-hi']; sx.stroke(hiPath); }
+    // мосты между системами: градиент из цвета одной системы в цвет другой и бегущие огоньки
+    for (const [s, t2, qx, qy] of bridges) {
+      const fz = (s._rz + t2._rz) / 2;
+      const al = fz > 0 ? 0.9 : 0.25;
+      const g = sx.createLinearGradient(s._sx, s._sy, t2._sx, t2._sy);
+      g.addColorStop(0, s.color || '#fff');
+      g.addColorStop(1, t2.color || '#fff');
+      sx.globalAlpha = al;
+      sx.lineWidth = 1.5;
+      sx.strokeStyle = g;
+      sx.beginPath(); sx.moveTo(s._sx, s._sy); sx.quadraticCurveTo(qx, qy, t2._sx, t2._sy); sx.stroke();
+      sx.fillStyle = C.accent;
+      sx.shadowColor = C.accent; sx.shadowBlur = 8;
+      for (let i = 0; i < 4; i++) {
+        const u = (tt * 0.22 + i / 4) % 1, v = 1 - u;
+        const px = v * v * s._sx + 2 * v * u * qx + u * u * t2._sx;
+        const py = v * v * s._sy + 2 * v * u * qy + u * u * t2._sy;
+        sx.beginPath(); sx.arc(px, py, 1.8, 0, TAU); sx.fill();
+      }
+      sx.shadowBlur = 0;
+      sx.globalAlpha = 1;
+    }
 
     // --- узлы: сначала обратная сторона, потом лицевая
     const zoomK = Math.sqrt(S.zoom);
@@ -848,7 +879,12 @@
     const vis = (id) => !revealed || revealed.has(id);
     const links = raw.links
       .filter((l) => opts[l.type] && vis(l.source) && vis(l.target))
-      .map((l) => ({ source: l.source, target: l.target, type: l.type }));
+      .map((l) => {
+        const sn = nodeById.get(l.source), tn = nodeById.get(l.target);
+        // «мост» — прямая связь между двумя главными страницами (системами)
+        const bridge = !!(sn && tn && sn.isRoot && tn.isRoot && sn.root !== tn.root);
+        return { source: l.source, target: l.target, type: l.type, bridge };
+      });
     const deg = new Map();
     neighbors = new Map();
     for (const l of links) {
