@@ -69,8 +69,15 @@
     background: var(--panel); border: 1px solid var(--border); border-radius: 2px; z-index: 2;
     backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
   .legend:empty { display: none; }
-  .legend-title { color: var(--muted); font-size: 9.5px; padding: 0 6px 6px; text-transform: uppercase; letter-spacing: .16em;
-    border-bottom: 1px dotted var(--border); margin-bottom: 4px; }
+  .legend-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
+    color: var(--muted); font: inherit; font-size: 9.5px; padding: 0 6px 6px; text-transform: uppercase; letter-spacing: .16em;
+    background: none; border: 0; border-bottom: 1px dotted var(--border); margin-bottom: 4px; cursor: pointer; text-align: left; }
+  .legend-title:hover { color: var(--text); }
+  .legend-title b { font-weight: 400; display: inline-block; transition: transform .2s; }
+  .legend.collapsed { width: auto; padding: 8px 6px 2px; }
+  .legend.collapsed .legend-title { border-bottom: 0; margin-bottom: 0; }
+  .legend.collapsed .legend-title b { transform: rotate(-90deg); }
+  .legend.collapsed .legend-item { display: none; }
   .legend-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 5px 6px; border: 0; border-radius: 0;
     background: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer; transition: color .15s; }
   .legend-item:hover, .legend-item.on { color: var(--text); }
@@ -923,7 +930,11 @@
   // ---------- Легенда главных страниц ----------
   function buildLegend(roots, color, size) {
     const box = $('legend');
-    box.innerHTML = '<div class="legend-title">Главные страницы</div>';
+    box.innerHTML = '<button class="legend-title" title="Свернуть / развернуть">Главные страницы <b>▾</b></button>';
+    box.querySelector('.legend-title').onclick = () => {
+      const c = box.classList.toggle('collapsed');
+      try { localStorage.setItem('graph-legend', c ? 'collapsed' : 'open'); } catch {}
+    };
     for (const r of roots) {
       const n = nodeById.get(r);
       if (!n) continue;
@@ -1067,6 +1078,13 @@
   };
   $('replay').onclick = () => { focusNode = null; grow(); };
   $('view').onclick = () => setView(!sphereOn);
+  // легенда: ?legend=collapsed|open, иначе последнее состояние; в узком блоке — свёрнута
+  {
+    let saved = null;
+    try { saved = localStorage.getItem('graph-legend'); } catch {}
+    const v = params.get('legend') || saved || (innerWidth < 700 || innerHeight < 420 ? 'collapsed' : 'open');
+    if (v === 'collapsed') $('legend').classList.add('collapsed');
+  }
   document.fonts?.ready.then(() => { for (const n of nodeById.values()) n._lw = undefined; });
   // начальный режим: ?view=sphere|graph, иначе последний выбранный
   {
