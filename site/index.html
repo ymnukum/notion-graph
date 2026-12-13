@@ -7,17 +7,17 @@
 <style>
   :root {
     --bg: #1e1e1e; --node: #9b9b9b; --text: #dcddde; --muted: #8b8b8b;
-    --accent: #a68af9; --panel: rgba(36,36,36,.9); --border: rgba(255,255,255,.08);
+    --accent: #9aaac0; --panel: rgba(36,36,36,.9); --border: rgba(255,255,255,.08);
     --input: rgba(255,255,255,.06);
     --link: rgba(255,255,255,.15); --link-soft: rgba(255,255,255,.07);
-    --link-dim: rgba(255,255,255,.03); --link-hi: rgba(166,138,249,.75);
+    --link-dim: rgba(255,255,255,.03); --link-hi: rgba(170,184,204,.7);
   }
   :root[data-theme=light] {
     --bg: #ffffff; --node: #8f8f8f; --text: #37352f; --muted: #8f8f8f;
-    --accent: #7b5cf0; --panel: rgba(251,251,250,.94); --border: rgba(55,53,47,.09);
+    --accent: #5f7690; --panel: rgba(251,251,250,.94); --border: rgba(55,53,47,.09);
     --input: rgba(55,53,47,.05);
     --link: rgba(55,53,47,.17); --link-soft: rgba(55,53,47,.08);
-    --link-dim: rgba(55,53,47,.03); --link-hi: rgba(123,92,240,.7);
+    --link-dim: rgba(55,53,47,.03); --link-hi: rgba(95,118,144,.65);
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
@@ -109,19 +109,26 @@
   const params = new URLSearchParams(location.search);
   const REFRESH_MS = 5 * 60 * 1000;
   const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif';
-  const PALETTE = ['#f25c5c', '#f5a524', '#f0d64a', '#4cc76a', '#2ec4d6', '#4f7cf7', '#a66cf7', '#f06bc4', '#b08968', '#9aa5b1'];
+  // Спокойные оттенки в духе цветов самого Notion: синий, оранжевый, зелёный, фиолетовый,
+  // охра, красный, розовый, коричневый, серо-голубой, оливковый
+  const PALETTES = {
+    dark: ['#6f95c4', '#c48a5c', '#6fa585', '#9a82c2', '#c4a35f', '#c4706a', '#c27a9f', '#a08a78', '#7f9aa6', '#9aa071'],
+    light: ['#4a7aab', '#b9733d', '#4f8a66', '#8064ad', '#ad8a3d', '#b4574f', '#ad5c87', '#8a6e5a', '#5f7f8c', '#7e8450'],
+  };
+  let PALETTE = PALETTES.dark;
   const EMBEDDED = window.self !== window.top;
 
   // ---------- Тема: ?theme=dark|light, иначе как в системе ----------
   const mq = matchMedia('(prefers-color-scheme: dark)');
   let C = {};
   function applyTheme() {
-    document.documentElement.dataset.theme = params.get('theme') || (mq.matches ? 'dark' : 'light');
-    const cs = getComputedStyle(document.documentElement);
+    const theme = params.get('theme') || (mq.matches ? 'dark' : 'light');
+    document.documentElement.dataset.theme = theme;
+    PALETTE = PALETTES[theme] || PALETTES.dark;    const cs = getComputedStyle(document.documentElement);
     for (const k of ['node', 'text', 'accent', 'link', 'link-soft', 'link-dim', 'link-hi']) C[k] = cs.getPropertyValue('--' + k).trim();
   }
   applyTheme();
-  mq.addEventListener('change', applyTheme);
+  mq.addEventListener('change', () => { applyTheme(); if (nodeById.size) colorGroups(); });
 
   // ---------- Состояние ----------
   const opts = { link: true, relation: true, parent: true, orphans: true, groups: true, drift: true };
@@ -349,7 +356,7 @@
     const roots = [...size.entries()].filter(([, s]) => s > 2).sort((a, b) => b[1] - a[1]).map(([r]) => r);
     // у каждой главной страницы свой цвет; если их больше палитры — генерируем новые оттенки
     const hsl = (h) => {
-      const f = (k) => { const x = (k + h / 30) % 12; return Math.round(255 * (0.62 - 0.38 * Math.max(-1, Math.min(x - 3, 9 - x, 1)))); };
+      const f = (k) => { const x = (k + h / 30) % 12; return Math.round(255 * (0.6 - 0.2 * Math.max(-1, Math.min(x - 3, 9 - x, 1)))); };
       return '#' + [f(0), f(8), f(4)].map((v) => v.toString(16).padStart(2, '0')).join('');
     };
     const color = new Map(roots.map((r, i) => [r, i < PALETTE.length ? PALETTE[i] : hsl((i * 137.5) % 360)]));
